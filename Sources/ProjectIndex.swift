@@ -206,6 +206,7 @@ struct SourceFileIndex: Codable, Equatable {
         var attributedArgumentIndices: [Int]
         var returnType: String?
         var isFailable: Bool
+        var canThrow: Bool
         var argumentTypes: [String]?
 
         init(
@@ -221,6 +222,7 @@ struct SourceFileIndex: Codable, Equatable {
             attributedArgumentIndices: [Int] = [],
             returnType: String? = nil,
             isFailable: Bool = false,
+            canThrow: Bool = false,
             argumentTypes: [String]? = nil
         ) {
             self.name = name
@@ -235,6 +237,7 @@ struct SourceFileIndex: Codable, Equatable {
             self.autoclosureArgumentIndices = autoclosureArgumentIndices
             self.returnType = returnType
             self.isFailable = isFailable
+            self.canThrow = canThrow
             self.argumentTypes = argumentTypes
         }
     }
@@ -771,7 +774,7 @@ struct ProjectIndex {
                     let closures = declaration.closureArgumentIndices.map(String.init).joined(separator: ",")
                     let attributes = declaration.attributedArgumentIndices.map(String.init).joined(separator: ",")
                     let indices = declaration.autoclosureArgumentIndices.map(String.init).joined(separator: ",")
-                    return "\(declaration.visibility):\(declaration.isStatic):\(declaration.isFailable):\(declaration.kind.rawValue):" +
+                    return "\(declaration.visibility):\(declaration.isStatic):\(declaration.isFailable):\(declaration.canThrow):\(declaration.kind.rawValue):" +
                         "\(declaration.declaringType ?? "").\(declaration.name)(\(labels)):\(defaults):\(closures):\(attributes):\(indices):\(declaration.returnType ?? ""):\(declaration.argumentTypes?.joined(separator: ",") ?? "")"
                 }
                 .sorted()
@@ -1664,12 +1667,13 @@ struct ProjectIndex {
 
     /// Names of project-defined functions with an `@autoclosure` argument
     /// in any module containing the current file.
-    func autoclosureFunctionNames(visibleFrom fileURL: URL) -> Set<String> {
+    func autoclosureFunctionNames(visibleFrom fileURL: URL, includingThrowing: Bool) -> Set<String> {
         let moduleIdentifiers = files[fileURL.standardizedFileURL.path]?.moduleIdentifiers ?? []
         return Set(moduleIdentifiers.flatMap { moduleIdentifier in
             (functionDeclarationsByModule[moduleIdentifier] ?? [:]).compactMap { name, declarations in
                 declarations.contains {
-                    $0.kind == .function && !$0.autoclosureArgumentIndices.isEmpty
+                    $0.kind == .function && !$0.autoclosureArgumentIndices.isEmpty &&
+                        (includingThrowing || !$0.canThrow)
                 } ? name : nil
             }
         })
@@ -2055,6 +2059,7 @@ func makeSourceFileIndex(
                 ? function.returnType?.string : nil,
             isFailable: kind == .initializer &&
                 formatter.next(.nonSpaceOrCommentOrLinebreak, after: declaration.keywordIndex)?.isUnwrapOperator == true,
+            canThrow: function.canThrow,
             argumentTypes: function.genericParameterRange == nil &&
                 !declaration.parentDeclarations.contains(where: {
                     $0.asTypeDeclaration?.genericParameters != nil
